@@ -442,37 +442,57 @@ function printSingleJobTimesheet(regId) {
     }).getRegistrationDetailForPrint(regId);
 }
 
-setupNavClick('navQuarterlyAnalysis', 'quarterlyAnalysisSection', () => loadStrategicData());
-setupNavClick('navFacultyStats', 'facultyStatsSection', () => loadStrategicData());
-setupNavClick('navBudgetForecast', 'budgetForecastSection', () => loadStrategicData());
+setupNavClick('navQuarterlyAnalysis', 'quarterlyAnalysisSection', () => openStrategicReport('quarterlyAnalysisSection'));
+setupNavClick('navFacultyStats', 'facultyStatsSection', () => openStrategicReport('facultyStatsSection'));
+setupNavClick('navBudgetForecast', 'budgetForecastSection', () => openStrategicReport('budgetForecastSection'));
 
 let chartQ = null;
 let chartF = null;
 let chartFC = null;
 
-function loadStrategicData() {
+// Route explicitly to the fiscal-year report, not to the removed legacy canvases.
+function openStrategicReport(sectionId) {
+    if (typeof window.loadFiscalReportSection === 'function' && document.getElementById('frBody_' + sectionId)) {
+        return window.loadFiscalReportSection(sectionId);
+    }
+    // Compatibility with an already deployed older fiscal-reports script.
+    if (document.getElementById('frBody_' + sectionId)) {
+        if (typeof window.loadStrategicData === 'function' && window.loadStrategicData !== loadLegacyStrategicData) {
+            return window.loadStrategicData();
+        }
+        showAlert('ไม่สามารถโหลดโมดูลรายงานปีงบประมาณ กรุณารีเฟรชหน้าเว็บ', 'error');
+        return;
+    }
+    return loadLegacyStrategicData(sectionId);
+}
+
+function loadLegacyStrategicData(sectionId) {
+    const active = document.querySelector('.section.active');
+    sectionId = sectionId || (active && active.id) || 'quarterlyAnalysisSection';
+    if (document.getElementById('frBody_' + sectionId)) return;
+    const filter = document.getElementById('quarterYearFilter');
+    const now = new Date();
+    const year = filter ? filter.value : String(now.getFullYear() + 543 + (now.getMonth() >= 9 ? 1 : 0));
     showLoading();
-    const year = document.getElementById('quarterYearFilter') ? document.getElementById('quarterYearFilter').value : '2569';
     const dataReady = new Promise((resolve, reject) => {
         google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).getStrategicData(year);
     });
-    Promise.all([window.ensureUbuLibrary('chart'), dataReady]).then((results) => {
-        const res = results[1];
-        if (res && res.success) {
-            renderQuarterly(res.data.quarterly);
-            renderFacultyStats(res.data.facultyStats);
-            renderForecast(res.data.monthlyTrend, res.data.totalBudget);
-        } else {
-            showAlert((res && res.message) || 'ไม่สามารถโหลดข้อมูลวิเคราะห์ได้', 'error');
-        }
-    }).catch((error) => {
-        showAlert((error && error.message) || String(error), 'error');
-    }).finally(() => hideLoading());
+    const chartReady = typeof window.ensureUbuLibrary === 'function' ? window.ensureUbuLibrary('chart').catch(() => null) : Promise.resolve();
+    return Promise.all([chartReady, dataReady]).then(([, res]) => {
+        if (document.getElementById('frBody_' + sectionId)) return;
+        if (!res || !res.success) throw new Error((res && res.message) || 'ไม่สามารถโหลดข้อมูลวิเคราะห์ได้');
+        if (sectionId === 'quarterlyAnalysisSection') renderQuarterly(res.data.quarterly);
+        else if (sectionId === 'facultyStatsSection') renderFacultyStats(res.data.facultyStats);
+        else if (sectionId === 'budgetForecastSection') renderForecast(res.data.monthlyTrend, res.data.totalBudget);
+    }).catch(error => showAlert((error && error.message) || String(error), 'error')).finally(() => hideLoading());
 }
+// Legacy inline button support; the modern module replaces this alias when loaded.
+if (typeof window.loadStrategicData !== 'function') window.loadStrategicData = loadLegacyStrategicData;
 
 function renderQuarterly(data) {
-    const ctx = document.getElementById('quarterChart').getContext('2d');
     const tbody = document.getElementById('quarterTableBody');
+    if (!tbody || !data) return;
+    const ctx = document.getElementById('quarterChart')?.getContext('2d');
     tbody.innerHTML = '';
 
     const labels = [data.Q1.label, data.Q2.label, data.Q3.label, data.Q4.label];
@@ -482,7 +502,8 @@ function renderQuarterly(data) {
         tbody.innerHTML += `<tr><td>${q.label}</td><td style="text-align:right; font-weight:bold;">${q.amount.toLocaleString()}</td></tr>`;
     });
 
-    // Chart
+    // The table remains usable even if the legacy graph is unavailable.
+    if (!ctx || typeof window.Chart !== 'function') return;
     if(chartQ) chartQ.destroy();
     chartQ = new Chart(ctx, {
         type: 'pie',
@@ -498,6 +519,10 @@ function renderQuarterly(data) {
 }
 
 function renderFacultyStats(stats) {
+    const root = document.getElementById('facultyStatsSection');
+    const tbody = root?.querySelector('#facultyStatsTable tbody');
+    const thead = root?.querySelector('#facultyStatsTable thead tr');
+    if (!tbody || !thead || !Array.isArray(stats)) return;
     let app = 0, hired = 0;
     stats.forEach(s => { 
         app += s.applied; 
@@ -512,7 +537,7 @@ function renderFacultyStats(stats) {
     if(document.getElementById('sumRatio')) document.getElementById('sumRatio').innerText = app > 0 ? ((hired/app)*100).toFixed(1)+"%" : "0%";
     let notHiredCard = document.getElementById('cardNotHiredSummary');
     if (!notHiredCard) {
-        const grid = document.querySelector('.stats-summary-grid');
+        const grid = root.querySelector('.stats-summary-grid');
         const tempDiv = document.createElement('div');
         tempDiv.innerHTML = `
             <div id="cardNotHiredSummary" class="summary-card">
@@ -523,16 +548,17 @@ function renderFacultyStats(stats) {
                 </div>
             </div>
         `;
-        if (grid.children.length >= 3) {
+        if (grid && grid.children.length >= 3) {
             grid.insertBefore(tempDiv.firstElementChild, grid.children[2]);
-        } else {
+        } else if (grid) {
             grid.appendChild(tempDiv.firstElementChild);
         }
     }
     if(document.getElementById('sumNotHired')) document.getElementById('sumNotHired').innerText = notHiredTotal.toLocaleString();
 
     const top = stats.slice(0, 10);
-    const ctx = document.getElementById('facultyRatioChart').getContext('2d');
+    const ctx = root.querySelector('#facultyRatioChart')?.getContext('2d');
+    if (ctx && typeof window.Chart === 'function') {
     if(chartF) chartF.destroy();
     
     chartF = new Chart(ctx, {
@@ -547,8 +573,7 @@ function renderFacultyStats(stats) {
         options: { responsive: true, maintainAspectRatio: false }
     });
 
-    const tbody = document.querySelector('#facultyStatsTable tbody');
-    const thead = document.querySelector('#facultyStatsTable thead tr');
+    }
     
     thead.innerHTML = `
         <th>คณะ / หน่วยงาน (คลิกที่คณะเพื่อดูรายชื่อ)</th>
@@ -598,6 +623,7 @@ function renderForecast(monthlyTrend, totalBudget) {
     const canvas = document.getElementById('forecastChart');
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
+    if (!ctx || typeof window.Chart !== 'function') return;
     const monthsLabel = ["ต.ค.","พ.ย.","ธ.ค.","ม.ค.","ก.พ.","มี.ค.","เม.ย.","พ.ค.","มิ.ย.","ก.ค.","ส.ค.","ก.ย."];
     const now = new Date();
     const filterEl = document.getElementById('quarterYearFilter');
