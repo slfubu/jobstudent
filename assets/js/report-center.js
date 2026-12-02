@@ -1,0 +1,314 @@
+/* UBU Student Jobs • Central Report Export Hub */
+(function () {
+  'use strict';
+
+  const byId = id => document.getElementById(id);
+
+  function currentRole() {
+    try {
+      const user = JSON.parse(sessionStorage.getItem('currentUser') || 'null');
+      return String(user && user.role || '').toLowerCase();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function currentFiscalYear() {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Bangkok', year: 'numeric', month: 'numeric'
+    }).formatToParts(new Date());
+    const year = Number(parts.find(x => x.type === 'year').value);
+    const month = Number(parts.find(x => x.type === 'month').value);
+    return year + 543 + (month >= 10 ? 1 : 0);
+  }
+
+  function injectStyles() {
+    if (byId('reportCenterStyles')) return;
+    const style = document.createElement('style');
+    style.id = 'reportCenterStyles';
+    style.textContent = `
+      #reportCenterSection .rc-wrap{max-width:1200px;margin:0 auto}
+      #reportCenterSection .rc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;border-bottom:2px solid var(--secondary-color,#233b82);padding-bottom:16px;margin-bottom:18px}
+      #reportCenterSection .rc-head h2{margin:0 0 5px;color:var(--secondary-color,#233b82);font-size:22px}
+      #reportCenterSection .rc-head p{margin:0;color:#64748b;font-size:13px;line-height:1.6}
+      #reportCenterSection .rc-filter{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#f5f8fc;border:1px solid #dbe5ef;border-radius:9px;padding:13px 15px;margin:16px 0 22px}
+      #reportCenterSection .rc-filter label{font-weight:600;color:#334155;font-size:13px}
+      #reportCenterSection .rc-filter select{min-width:150px;max-width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;font:inherit}
+      #reportCenterSection .rc-group{margin:22px 0}
+      #reportCenterSection .rc-group h3{display:flex;align-items:center;gap:8px;margin:0 0 12px;color:#26384a;font-size:17px}
+      #reportCenterSection .rc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:13px}
+      #reportCenterSection .rc-report-card{display:flex;flex-direction:column;gap:9px;padding:16px;border:1px solid #e2e8f0;border-radius:9px;background:#fff;box-shadow:0 1px 3px rgba(15,23,42,.04);min-width:0}
+      #reportCenterSection .rc-card-title{display:flex;align-items:center;gap:9px;font-weight:700;color:#26384a}
+      #reportCenterSection .rc-card-title .material-icons{color:var(--secondary-color,#1976d2);font-size:22px}
+      #reportCenterSection .rc-report-card p{font-size:12px;line-height:1.6;color:#64748b;margin:0;flex:1}
+      #reportCenterSection .rc-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:3px}
+      #reportCenterSection .rc-actions .btn{font-size:13px;padding:8px 11px}
+      #reportCenterSection .rc-status{margin-top:18px;padding:11px 14px;border-radius:7px;background:#f8fafc;border:1px solid #e2e8f0;color:#475569;font-size:13px;min-height:20px}
+      #reportCenterSection .rc-status[aria-busy=true]{background:#eff6ff;border-color:#bfdbfe;color:#1d4ed8}
+      #reportCenterSection .rc-hint{margin:10px 0;color:#64748b;font-size:12px;line-height:1.6}
+      @media(max-width:600px){#reportCenterSection .card{padding:15px}#reportCenterSection .rc-filter{align-items:stretch}#reportCenterSection .rc-filter label{width:100%}#reportCenterSection .rc-filter select{width:100%}}
+    `;
+    document.head.appendChild(style);
+  }
+
+  function yearOptions() {
+    const current = currentFiscalYear();
+    return Array.from({ length: 7 }, (_, i) => current - i)
+      .map(year => `<option value="${year}" ${year === current ? 'selected' : ''}>ปีงบประมาณ ${year}</option>`)
+      .join('');
+  }
+
+  function render() {
+    const root = byId('reportCenterSection');
+    if (!root) return;
+    injectStyles();
+    if (root.dataset.reportCenterBuilt === '1') {
+      applyRoleVisibility();
+      return;
+    }
+
+    root.innerHTML = `
+      <div class="card rc-wrap">
+        <div class="rc-head">
+          <div>
+            <h2><i class="material-icons" style="vertical-align:-5px;margin-right:6px">folder_special</i>ศูนย์รายงานข้อมูล</h2>
+            <p>รวมรายการส่งออกรายงานจากหน้าต่าง ๆ ของระบบไว้ในที่เดียว เลือกปีงบประมาณและดาวน์โหลดไฟล์ได้จากหน้านี้</p>
+          </div>
+        </div>
+
+        <div class="rc-filter">
+          <label for="rcFiscalYear">ปีงบประมาณสำหรับรายงาน</label>
+          <select id="rcFiscalYear">${yearOptions()}</select>
+          <label for="rcPayrollStatus">สถานะรายการเบิกจ่าย</label>
+          <select id="rcPayrollStatus">
+            <option value="all">ทุกรายการ</option>
+            <option value="pending">รอตรวจสอบ</option>
+            <option value="approved">อนุมัติรอโอนเงิน</option>
+            <option value="transferred">โอนเงินสำเร็จ</option>
+          </select>
+        </div>
+
+        <div class="rc-group" data-rc-group="fiscal">
+          <h3><i class="material-icons">account_balance</i>รายงานงบประมาณและการเบิกจ่าย</h3>
+          <div class="rc-grid">
+            <article class="rc-report-card" data-rc-roles="admin,executive">
+              <div class="rc-card-title"><i class="material-icons">history</i>ประวัติการเบิกจ่ายงบประมาณ (Log)</div>
+              <p>รายการเบิกจ่ายตามปีงบประมาณ พร้อมวันที่ หน่วยงาน คณะ สถานะ และยอดเงิน</p>
+              <div class="rc-actions"><button class="btn btn-success" type="button" data-rc-fiscal="historyLogSection"><i class="material-icons">download</i> ดาวน์โหลด CSV</button></div>
+            </article>
+            <article class="rc-report-card" data-rc-roles="admin,executive">
+              <div class="rc-card-title"><i class="material-icons">calendar_month</i>รายงานสรุปประจำเดือน</div>
+              <p>รายการเบิกจ่ายรายเดือนของปีที่เลือก แยกยอดโอนสำเร็จและยอดอนุมัติรอโอน</p>
+              <div class="rc-actions"><button class="btn btn-success" type="button" data-rc-fiscal="monthlyReportSection"><i class="material-icons">download</i> ดาวน์โหลด CSV</button></div>
+            </article>
+            <article class="rc-report-card" data-rc-roles="admin,executive">
+              <div class="rc-card-title"><i class="material-icons">analytics</i>รายงานสรุปการเบิกจ่าย (Executive View)</div>
+              <p>ภาพรวมงบจัดสรร ยอดโอนสำเร็จ ยอดรอโอน และผลการดำเนินงานรายหน่วยงาน</p>
+              <div class="rc-actions"><button class="btn btn-success" type="button" data-rc-fiscal="execReportSection"><i class="material-icons">download</i> ดาวน์โหลด CSV</button></div>
+            </article>
+            <article class="rc-report-card" data-rc-roles="admin,executive">
+              <div class="rc-card-title"><i class="material-icons">pie_chart</i>วิเคราะห์งบประมาณรายไตรมาส</div>
+              <p>ยอดเบิกจ่ายและจำนวนรายการแยกตามไตรมาสของปีงบประมาณ</p>
+              <div class="rc-actions"><button class="btn btn-success" type="button" data-rc-fiscal="quarterlyAnalysisSection"><i class="material-icons">download</i> ดาวน์โหลด CSV</button></div>
+            </article>
+            <article class="rc-report-card" data-rc-roles="admin,executive">
+              <div class="rc-card-title"><i class="material-icons">school</i>สถิติการสมัครและการจ้างงานรายคณะ</div>
+              <p>จำนวนผู้สมัคร ผู้มีรายการเบิกจ่าย และอัตราการจ้าง แยกตามคณะ</p>
+              <div class="rc-actions"><button class="btn btn-success" type="button" data-rc-fiscal="facultyStatsSection"><i class="material-icons">download</i> ดาวน์โหลด CSV</button></div>
+            </article>
+            <article class="rc-report-card" data-rc-roles="admin,executive">
+              <div class="rc-card-title"><i class="material-icons">apartment</i>สถิติการสมัครและการจ้างงานรายหน่วยงาน</div>
+              <p>จำนวนผู้สมัคร รายการเบิกจ่าย และยอดโอนสำเร็จ แยกตามหน่วยงาน</p>
+              <div class="rc-actions"><button class="btn btn-success" type="button" data-rc-fiscal="facultyStatsSection" data-rc-mode="agencies"><i class="material-icons">download</i> ดาวน์โหลด CSV</button></div>
+            </article>
+            <article class="rc-report-card" data-rc-roles="admin,executive">
+              <div class="rc-card-title"><i class="material-icons">trending_up</i>การประมาณการงบประมาณ</div>
+              <p>ข้อมูลการใช้จ่ายจริงและประมาณการงบประมาณตามปีที่เลือก</p>
+              <div class="rc-actions"><button class="btn btn-success" type="button" data-rc-fiscal="budgetForecastSection"><i class="material-icons">download</i> ดาวน์โหลด CSV</button></div>
+            </article>
+          </div>
+        </div>
+
+        <div class="rc-group" data-rc-group="audit">
+          <h3><i class="material-icons">fact_check</i>รายงานตรวจสอบและข้อมูลย้อนหลัง</h3>
+          <div class="rc-grid">
+            <article class="rc-report-card" data-rc-roles="admin,executive">
+              <div class="rc-card-title"><i class="material-icons">receipt_long</i>รายงานตรวจสอบการเบิกจ่าย (รายละเอียด Log)</div>
+              <p>รายละเอียดการทำงานและการเบิกจ่ายของนักศึกษาในปีงบประมาณที่เลือก</p>
+              <div class="rc-actions"><button class="btn btn-success" type="button" data-rc-audit="detail"><i class="material-icons">download</i> ดาวน์โหลด CSV</button></div>
+            </article>
+            <article class="rc-report-card" data-rc-roles="admin,executive">
+              <div class="rc-card-title"><i class="material-icons">summarize</i>รายงานตรวจสอบสรุปยอดเงินรายคน</div>
+              <p>สรุปจำนวนงานและยอดเงินรวมของนักศึกษาแต่ละคนในปีงบประมาณที่เลือก</p>
+              <div class="rc-actions"><button class="btn btn-success" type="button" data-rc-audit="summary"><i class="material-icons">download</i> ดาวน์โหลด CSV</button></div>
+            </article>
+            <article class="rc-report-card" data-rc-roles="admin,executive">
+              <div class="rc-card-title"><i class="material-icons">archive</i>ประวัติการเบิกจ่ายสำหรับจัดเก็บย้อนหลัง</div>
+              <p>ส่งออกข้อมูลประวัติการเบิกจ่ายสำหรับสำรองและจัดเก็บเป็นไฟล์ CSV</p>
+              <div class="rc-actions"><button class="btn btn-success" type="button" data-rc-year-end><i class="material-icons">download</i> ดาวน์โหลด CSV</button></div>
+            </article>
+          </div>
+        </div>
+
+        <div class="rc-group" data-rc-group="payroll">
+          <h3><i class="material-icons">payments</i>รายงานรายการเบิกจ่ายและการโอนเงิน</h3>
+          <div class="rc-grid">
+            <article class="rc-report-card" data-rc-roles="admin,staff">
+              <div class="rc-card-title"><i class="material-icons">assignment_turned_in</i>รายการเบิกจ่ายตามสถานะ</div>
+              <p>ส่งออกรายการ Payroll ตามปีงบประมาณและสถานะที่เลือก รวมข้อมูลหน่วยงาน งาน นักศึกษา วันที่ และจำนวนเงิน</p>
+              <div class="rc-actions">
+                <button class="btn btn-success" type="button" data-rc-payroll><i class="material-icons">download</i> ดาวน์โหลด CSV</button>
+                <button class="btn btn-secondary" type="button" data-rc-open="payroll"><i class="material-icons">open_in_new</i> เลือกงาน/ดูรายละเอียด</button>
+              </div>
+            </article>
+            <article class="rc-report-card" data-rc-roles="admin">
+              <div class="rc-card-title"><i class="material-icons">task_alt</i>รายงานงานที่ปิดบัญชีแล้ว</div>
+              <p>เลือกงานที่ปิดบัญชีแล้วเพื่อส่งออกรายชื่อนักศึกษาและยอดเงินเป็นไฟล์ CSV</p>
+              <div class="rc-actions">
+                <select id="rcClosedJobSelect" aria-label="เลือกงานที่ปิดบัญชีแล้ว" style="flex:1;min-width:150px;padding:8px;border:1px solid #cbd5e1;border-radius:6px"><option value="">กดโหลดรายการก่อน</option></select>
+                <button class="btn btn-secondary" type="button" data-rc-load-closed><i class="material-icons">refresh</i> โหลดรายการ</button>
+                <button class="btn btn-success" type="button" data-rc-closed-download><i class="material-icons">download</i> ดาวน์โหลด CSV</button>
+              </div>
+            </article>
+            <article class="rc-report-card" data-rc-roles="admin">
+              <div class="rc-card-title"><i class="material-icons">description</i>รายงานการเบิกจ่ายฉบับ Excel</div>
+              <p>ดาวน์โหลดไฟล์ Excel ของรายงานที่สร้างไว้แล้ว หากยังไม่ได้สร้างรายงาน ให้เปิดหน้าสร้างรายงานและเลือกหน่วยงาน/งานก่อน</p>
+              <div class="rc-actions">
+                <button class="btn btn-success" type="button" data-rc-payment-export><i class="material-icons">download</i> ดาวน์โหลด Excel ที่สร้างไว้</button>
+                <button class="btn btn-secondary" type="button" data-rc-open="payment"><i class="material-icons">open_in_new</i> ไปสร้างรายงาน</button>
+              </div>
+            </article>
+          </div>
+        </div>
+
+        <div class="rc-group" data-rc-group="applicants">
+          <h3><i class="material-icons">groups</i>รายงานผู้สมัครและข้อมูลการจ้างงาน</h3>
+          <div class="rc-grid">
+            <article class="rc-report-card" data-rc-roles="admin,staff">
+              <div class="rc-card-title"><i class="material-icons">cloud_download</i>ศูนย์ดาวน์โหลดข้อมูลผู้สมัคร</div>
+              <p>รวมเครื่องมือเดิมสำหรับดาวน์โหลดรายชื่อผู้สมัครรายกิจกรรม สรุปรายชื่อนักศึกษาตามช่วงวันที่ทำงาน และข้อมูลตามช่วงเวลา</p>
+              <div class="rc-actions"><button class="btn btn-primary" type="button" data-rc-open="applicants"><i class="material-icons">open_in_new</i> เปิดศูนย์ดาวน์โหลด</button></div>
+            </article>
+          </div>
+        </div>
+
+        <p class="rc-hint">หมายเหตุ: รายงานที่มีตัวกรองจะใช้ปีงบประมาณหรือสถานะตามที่เลือกด้านบน ส่วนรายงาน Excel ต้องสร้างรายงานจากหน้าสร้างรายงานก่อนจึงจะดาวน์โหลดได้ ปุ่มดาวน์โหลดเดิมในแต่ละหน้ายังคงใช้งานได้ตามปกติ</p>
+        <div class="rc-status" id="rcReportStatus" role="status" aria-live="polite">พร้อมดาวน์โหลดรายงาน เลือกรายงานที่ต้องการได้เลย</div>
+      </div>
+    `;
+    root.dataset.reportCenterBuilt = '1';
+    root.addEventListener('click', handleClick);
+    applyRoleVisibility();
+  }
+
+  function applyRoleVisibility() {
+    const root = byId('reportCenterSection');
+    if (!root) return;
+    const role = currentRole();
+    root.querySelectorAll('[data-rc-roles]').forEach(card => {
+      const allowed = String(card.getAttribute('data-rc-roles') || '').split(',').map(x => x.trim());
+      card.style.display = allowed.includes(role) ? '' : 'none';
+    });
+    root.querySelectorAll('[data-rc-group]').forEach(group => {
+      const cards = Array.from(group.querySelectorAll('.rc-report-card'));
+      group.style.display = cards.some(card => card.style.display !== 'none') ? '' : 'none';
+    });
+  }
+
+  function setStatus(message, busy) {
+    const status = byId('rcReportStatus');
+    if (!status) return;
+    status.textContent = message;
+    status.setAttribute('aria-busy', busy ? 'true' : 'false');
+  }
+
+  function openExistingPage(navId, fallbackSection) {
+    const nav = byId(navId);
+    if (nav) {
+      nav.click();
+      return true;
+    }
+    if (typeof window.showSection === 'function' && fallbackSection) {
+      window.showSection(fallbackSection);
+      return true;
+    }
+    return false;
+  }
+
+  async function handleClick(event) {
+    const button = event.target.closest('button[data-rc-fiscal],button[data-rc-audit],button[data-rc-year-end],button[data-rc-payroll],button[data-rc-payment-export],button[data-rc-open],button[data-rc-load-closed],button[data-rc-closed-download]');
+    if (!button || button.disabled) return;
+
+    const year = Number(byId('rcFiscalYear') && byId('rcFiscalYear').value) || currentFiscalYear();
+    const payrollStatus = byId('rcPayrollStatus') ? byId('rcPayrollStatus').value : 'all';
+    button.disabled = true;
+    setStatus('กำลังเตรียมข้อมูลรายงาน กรุณารอสักครู่…', true);
+
+    try {
+      let ok = false;
+      let customStatus = '';
+      if (button.hasAttribute('data-rc-fiscal')) {
+        if (typeof window.exportFiscalReportFromCenter !== 'function') throw new Error('ยังไม่ได้ติดตั้งตัวส่งออกรายงานงบประมาณ');
+        ok = await window.exportFiscalReportFromCenter(button.getAttribute('data-rc-fiscal'), year, button.getAttribute('data-rc-mode') || '');
+      } else if (button.hasAttribute('data-rc-audit')) {
+        if (typeof window.exportAuditReportFromCenter !== 'function') throw new Error('ยังไม่ได้ติดตั้งตัวส่งออกรายงานตรวจสอบ');
+        ok = await window.exportAuditReportFromCenter(button.getAttribute('data-rc-audit'), year);
+      } else if (button.hasAttribute('data-rc-year-end')) {
+        if (typeof window.exportYearEndHistoryFromCenter !== 'function') throw new Error('ยังไม่ได้ติดตั้งตัวส่งออกข้อมูลย้อนหลัง');
+        ok = await window.exportYearEndHistoryFromCenter();
+      } else if (button.hasAttribute('data-rc-payroll')) {
+        if (typeof window.exportPayrollReportFromCenter !== 'function') throw new Error('ยังไม่ได้ติดตั้งตัวส่งออกรายการเบิกจ่าย');
+        ok = await window.exportPayrollReportFromCenter(year, payrollStatus);
+      } else if (button.hasAttribute('data-rc-payment-export')) {
+        if (typeof window.exportCurrentPaymentReportFromCenter !== 'function') throw new Error('ยังไม่ได้ติดตั้งตัวส่งออกรายงาน Excel');
+        ok = window.exportCurrentPaymentReportFromCenter();
+      } else if (button.hasAttribute('data-rc-load-closed')) {
+        if (typeof window.loadClosedJobReportOptionsFromCenter !== 'function') throw new Error('ยังไม่ได้ติดตั้งตัวโหลดรายการงานที่ปิดบัญชีแล้ว');
+        const jobs = await window.loadClosedJobReportOptionsFromCenter();
+        const select = byId('rcClosedJobSelect');
+        if (select) {
+          select.replaceChildren(new Option('-- เลือกงานที่ปิดบัญชีแล้ว --',''));
+          jobs.forEach(job => {
+            const title = String(job.jobTitle || '').trim();
+            if (title) select.add(new Option(title + ' • ' + String(job.jobAgency || ''), title));
+          });
+        }
+        ok = jobs.length > 0;
+        customStatus = ok ? 'โหลดรายการงานที่ปิดบัญชีแล้วเรียบร้อย กรุณาเลือกงานแล้วกดดาวน์โหลด CSV' : 'ไม่พบงานที่ปิดบัญชีแล้วในข้อมูลปัจจุบัน';
+      } else if (button.hasAttribute('data-rc-closed-download')) {
+        const select = byId('rcClosedJobSelect');
+        const title = select ? select.value : '';
+        if (!title) throw new Error('กรุณาโหลดรายการและเลือกงานที่ปิดบัญชีแล้วก่อน');
+        if (typeof window.downloadClosedJobReportFromCenter !== 'function') throw new Error('ยังไม่ได้ติดตั้งตัวส่งออกรายงานงานที่ปิดบัญชีแล้ว');
+        ok = window.downloadClosedJobReportFromCenter(title);
+      } else if (button.hasAttribute('data-rc-open')) {
+        const page = button.getAttribute('data-rc-open');
+        if (page === 'applicants') ok = openExistingPage('navDownloadData', 'downloadDataSection');
+        else if (page === 'payment') ok = openExistingPage('navAdminReport', 'adminReportSection');
+        else if (page === 'payroll') ok = openExistingPage('navReportDisbursed', 'reportDisbursedSection');
+        customStatus = ok ? 'เปิดหน้าที่เลือกแล้ว สามารถดำเนินการสร้างรายงานหรือเลือกข้อมูลเพิ่มเติมได้' : '';
+      }
+      if (customStatus) setStatus(customStatus, false);
+      else if (ok) setStatus('ส่งคำสั่งดาวน์โหลดเรียบร้อยแล้ว หากเบราว์เซอร์ถาม ให้ยืนยันการดาวน์โหลดไฟล์', false);
+      else setStatus('ไม่สามารถดาวน์โหลดรายงานได้ หรือยังไม่มีข้อมูลตามเงื่อนไขที่เลือก', false);
+    } catch (error) {
+      setStatus('ดาวน์โหลดไม่สำเร็จ: ' + (error && error.message || String(error)), false);
+      if (typeof window.showAlert === 'function') window.showAlert((error && error.message) || 'ไม่สามารถดาวน์โหลดรายงานได้', 'error');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function initReportCenter() {
+    render();
+    applyRoleVisibility();
+    const status = byId('rcReportStatus');
+    if (status && !status.textContent) status.textContent = 'พร้อมดาวน์โหลดรายงาน เลือกรายงานที่ต้องการได้เลย';
+  }
+
+  if (typeof window.setupNavClick === 'function') {
+    window.setupNavClick('navReportCenter', 'reportCenterSection', initReportCenter);
+  } else if (typeof setupNavClick === 'function') {
+    setupNavClick('navReportCenter', 'reportCenterSection', initReportCenter);
+  }
+})();
