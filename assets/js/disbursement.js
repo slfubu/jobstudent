@@ -1399,6 +1399,115 @@ function requestReportDuplicateCheck_(selectedDept, selectedJobs, finalJobTitle,
         .checkPaymentReportDuplicates(token, itemIds, true);
 }
 
+// Optional, document-only signer overrides. Reset for every newly generated report.
+function initPaymentReportSigners_() {
+    const preview = document.getElementById('reportPreviewArea');
+    const footer = document.querySelector('#printArea .report-footer');
+    const source = document.getElementById('inputSourceCode');
+    const settings = source && source.closest('.form-grid');
+    if (!preview || !footer || !settings || !preview.contains(settings)) return;
+
+    // Use the actual original names/positions in the existing printed template.
+    // Identify each signature block by its fixed role label, not by personal names.
+    const roles = ['ผู้บันทึกข้อมูล', 'ผู้รับรองข้อมูลถูกต้อง', 'ผู้อนุมัติ'];
+    const blocks = roles.map(role => {
+        const label = Array.from(footer.querySelectorAll('div')).find(node =>
+            node.children.length === 0 && node.textContent.trim() === role);
+        const line = label && label.parentElement;
+        const block = line && line.parentElement;
+        if (!block || block.children.length !== 3 || block.firstElementChild !== line) return null;
+        const name = block.children[1], position = block.children[2];
+        if (!name.hasAttribute('data-pr-signer-original')) {
+            name.setAttribute('data-pr-signer-original', name.textContent.trim().replace(/^\((.*)\)$/, '$1').trim());
+        }
+        if (!position.hasAttribute('data-pr-signer-original')) {
+            position.setAttribute('data-pr-signer-original', position.textContent.trim());
+        }
+        return {role, name, position,
+            defaultName: name.getAttribute('data-pr-signer-original'),
+            defaultPosition: position.getAttribute('data-pr-signer-original')};
+    });
+    if (blocks.some(block => !block)) return;
+
+    const previous = document.getElementById('paymentReportSignerEditor');
+    if (previous) previous.remove();
+    const details = document.createElement('details');
+    details.id = 'paymentReportSignerEditor';
+    details.style.cssText = 'margin-top:16px;padding:12px 14px;border:1px solid #cbddeb;border-radius:10px;background:#fff;color:#174e79;';
+    const summary = document.createElement('summary');
+    summary.style.cssText = 'cursor:pointer;font-weight:600;line-height:1.6;';
+    summary.textContent = 'ตั้งค่าผู้ลงนาม (กรณีปฏิบัติหน้าที่แทน)';
+    details.appendChild(summary);
+    const note = document.createElement('p');
+    note.style.cssText = 'margin:8px 0 12px;font-size:13px;color:#526579;line-height:1.65;';
+    note.textContent = 'หากใช้ผู้ลงนามตามปกติ ไม่ต้องแก้ไข ระบบใช้ชื่อและตำแหน่งเดิมโดยอัตโนมัติ การแก้ไขมีผลเฉพาะเอกสารฉบับนี้ ไม่ใช่การอนุมัติหรือมอบอำนาจในระบบ หากเว้นช่องว่างจะใช้ค่าเดิม';
+    details.appendChild(note);
+    const grid = document.createElement('div');
+    grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px;';
+    details.appendChild(grid);
+    const editors = blocks.map((block, index) => {
+        const card = document.createElement('div');
+        card.style.cssText = 'min-width:0;background:#f5f8fc;border:1px solid #e0e9f2;border-radius:8px;padding:12px;';
+        const heading = document.createElement('div');
+        heading.style.cssText = 'font-weight:600;margin-bottom:8px;color:#174e79;';
+        heading.textContent = (index + 1) + '. ' + block.role;
+        card.appendChild(heading);
+        const makeInput = (labelText, key, original, limit) => {
+            const label = document.createElement('label');
+            const id = 'paymentReportSigner' + (index + 1) + key;
+            label.htmlFor = id;
+            label.textContent = labelText;
+            label.style.cssText = 'display:block;font-size:13px;font-weight:500;margin:8px 0 4px;color:#334155;';
+            const input = document.createElement('input');
+            input.id = id;
+            input.type = 'text';
+            input.value = original;
+            input.placeholder = original;
+            input.maxLength = limit;
+            input.autocomplete = 'off';
+            input.style.cssText = 'display:block;width:100%;min-width:0;box-sizing:border-box;padding:9px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#172b44;font:inherit;font-size:14px;';
+            card.appendChild(label);
+            card.appendChild(input);
+            return input;
+        };
+        const nameInput = makeInput('ชื่อ–นามสกุล (พร้อมคำนำหน้า)', 'Name', block.defaultName, 180);
+        const positionInput = makeInput('ตำแหน่ง', 'Position', block.defaultPosition, 240);
+        const sync = () => {
+            const name = nameInput.value.trim().replace(/^\((.*)\)$/, '$1').trim() || block.defaultName;
+            const position = positionInput.value.trim() || block.defaultPosition;
+            // Plain text only; do not interpret user-entered markup.
+            block.name.textContent = '(' + name + ')';
+            block.position.textContent = position;
+            [block.name, block.position].forEach(node => {
+                node.style.whiteSpace = 'normal';
+                node.style.overflowWrap = 'anywhere';
+                node.style.maxWidth = '100%';
+                node.style.textAlign = 'center';
+            });
+        };
+        nameInput.addEventListener('input', sync);
+        positionInput.addEventListener('input', sync);
+        grid.appendChild(card);
+        sync();
+        return {reset: () => {nameInput.value = block.defaultName; positionInput.value = block.defaultPosition; sync();}};
+    });
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:space-between;margin-top:12px;';
+    const hint = document.createElement('span');
+    hint.style.cssText = 'font-size:12px;color:#526579;';
+    hint.textContent = 'แสดงผลในตัวอย่างรายงานทันที และใช้ค่าเดิมเมื่อสร้างรายงานใหม่';
+    const reset = document.createElement('button');
+    reset.type = 'button';
+    reset.textContent = 'คืนค่าผู้ลงนามเดิมทั้งหมด';
+    reset.style.cssText = 'border:1px solid #b6cde1;background:#fff;color:#174e79;border-radius:6px;padding:8px 12px;font:inherit;font-size:13px;cursor:pointer;';
+    reset.addEventListener('click', () => editors.forEach(editor => editor.reset()));
+    actions.appendChild(hint);
+    actions.appendChild(reset);
+    details.appendChild(actions);
+    // Existing print CSS hides the entire settings panel; printArea itself only contains text.
+    settings.insertAdjacentElement('afterend', details);
+}
+
 // --- แก้ไขฟังก์ชัน renderReportWithTitle (ปรับสัดส่วนตามรูปภาพ และย่อชื่อคณะ) ---
 function renderReportWithTitle(selectedDept, selectedJobs, finalJobTitle, selectedMonthKey, budgetStatus) {
     const isWelfareMode = (selectedDept === WELFARE_GROUP_NAME || selectedDept === '__ALL_AGENCIES__');
@@ -1423,6 +1532,7 @@ function renderReportWithTitle(selectedDept, selectedJobs, finalJobTitle, select
 
     document.getElementById('noReportData').style.display = 'none';
     document.getElementById('reportPreviewArea').style.display = 'block';
+    initPaymentReportSigners_();
 
     // 2. รวมข้อมูลยอดเงิน (Aggregation)
     const studentMap = new Map();
