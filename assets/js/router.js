@@ -1,12 +1,3 @@
-/**
- * UBU Job Student - Hash Router for GitHub Pages
- *
- * Keeps the existing SPA behavior intact while reflecting sidebar navigation
- * in the URL, e.g. #dashboard, #budget, #timekeeping.
- *
- * This file does NOT replace google.script.run compatibility or Apps Script API.
- * Load it AFTER all application scripts.
- */
 (() => {
   'use strict';
 
@@ -70,7 +61,7 @@
     jobs: 'ค้นหาและสมัครงาน',
     timekeeping: 'ลงเวลาปฏิบัติงาน',
     checkin: 'ลงเวลาด้วยระบบ GPS',
-    'checkin-admin': 'จัดการเช็กอิน',
+    'checkin-admin': 'การบันทึกเข้าทำงานด้วย GPS',
     users: 'จัดการผู้ใช้งาน',
     'otp-settings': 'ควบคุมการส่ง OTP',
     'student-status': 'อัปเดตสถานะนักศึกษา',
